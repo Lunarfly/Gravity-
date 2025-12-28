@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Gravity Shift Racing</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser-arcade-physics.min.js"></script>
+    <script src="https://unpkg.com/playroomkit/dist/index.js"></script>
+    <style>
+        body { margin: 0; background: #222; overflow: hidden; font-family: sans-serif; }
+        #game-container { width: 100vw; height: 100vh; }
+    </style>
+</head>
+<body>
+    <div id="game-container"></div>
+
+    <script>
+        // Use the global Playroom object
+        const { insertCoin, onPlayerJoin, myPlayer, setState, getState } = Playroom;
+
+        const config = {
+            type: Phaser.AUTO,
+            parent: 'game-container',
+            width: 800,
+            height: 600,
+            physics: {
+                default: 'arcade',
+                arcade: { gravity: { y: 800 }, debug: false }
+            },
+            scene: { preload, create, update }
+        };
+
+        let players = [];
+        let localPlayer;
+        let platforms;
+
+        function preload() {
+            // Using direct links to colors/shapes so no local files are needed
+            this.load.image('ball', 'https://labs.phaser.io/assets/sprites/shinyball.png');
+            this.load.image('wall', 'https://labs.phaser.io/assets/sprites/platform.png');
+        }
+
+        async function create() {
+            try {
+                // Start Multiplayer
+                await insertCoin();
+            } catch (e) {
+                console.log("Playroom failed to load, check internet connection.");
+            }
+
+            // Create a simple box room
+            platforms = this.physics.add.staticGroup();
+            platforms.create(400, 580, 'wall').setScale(2, 1).refreshBody(); // Floor
+            platforms.create(400, 20, 'wall').setScale(2, 1).refreshBody();  // Ceiling
+            
+            // Handle Players
+            onPlayerJoin((playerState) => {
+                const sprite = this.physics.add.sprite(400, 300, 'ball');
+                sprite.setBounce(0.3);
+                sprite.setCollideWorldBounds(true);
+                this.physics.add.collider(sprite, platforms);
+                
+                const pObj = { state: playerState, sprite };
+                players.push(pObj);
+
+                if (playerState === myPlayer()) {
+                    localPlayer = pObj;
+                }
+
+                playerState.onQuit(() => {
+                    sprite.destroy();
+                    players = players.filter(p => p.state !== playerState);
+                });
+            });
+
+            // Listen for Global Gravity Shifts
+            setInterval(() => {
+                const g = getState("globalGravity");
+                if (g) {
+                    this.physics.world.gravity.set(g.x, g.y);
+                }
+            }, 100);
+
+            // Shift Button
+            const btn = this.add.text(400, 500, 'TAP TO SHIFT', {
+                fontSize: '32px', fill: '#fff', backgroundColor: '#e74c3c', padding: 15
+            }).setOrigin(0.5).setInteractive();
+
+            btn.on('pointerdown', () => {
+                const dirs = [
+                    {x: 0, y: 800}, {x: 0, y: -800}, {x: 800, y: 0}, {x: -800, y: 0}
+                ];
+                const next = dirs[Math.floor(Math.random() * dirs.length)];
+                setState("globalGravity", next, true);
+                this.cameras.main.shake(200, 0.01);
+            });
+        }
+
+        function update() {
+            if (!localPlayer) return;
+
+            // Send my position
+            localPlayer.state.setState("pos", { x: localPlayer.sprite.x, y: localPlayer.sprite.y });
+
+            // Smoothly move other players
+            players.forEach(p => {
+                if (p.state !== myPlayer()) {
+                    const pos = p.state.getState("pos");
+                    if (pos) {
+                        p.sprite.x = Phaser.Math.Linear(p.sprite.x, pos.x, 0.2);
+                        p.sprite.y = Phaser.Math.Linear(p.sprite.y, pos.y, 0.2);
+                    }
+                }
+            });
+        }
+
+        const game = new Phaser.Game(config);
+    </script>
+</body>
+</html>
